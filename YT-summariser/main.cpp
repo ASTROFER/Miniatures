@@ -12,7 +12,6 @@ bool isValidYouTubeFormat(const std::string& url) {
     return std::regex_match(url, ytRegex);
 }
 //Checks For link validity
-
 bool isYouTubeVideoAvailable(const std::string& videoUrl) {
     if (!isValidYouTubeFormat(videoUrl)) {
         return false;
