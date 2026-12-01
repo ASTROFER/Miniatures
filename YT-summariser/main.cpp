@@ -1,18 +1,25 @@
-#include <iostream>
-#include <String>
-using namespace std;
-#include <regex>
+#include <cstdlib>
 #include <curl/curl.h>
-//Returns whether given link is actually a youtube link.
-bool isValidYouTubeFormat(const std::string& url) {
-    
-    const std::regex ytRegex(
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <regex>
+#include <string>
+#include <unordered_set>
+
+using namespace std;
+namespace fs = filesystem;
+
+// Returns whether given link is actually a youtube link.
+bool isValidYouTubeFormat(const string& url) {
+    const regex ytRegex(
         R"(^(https?:\/\/)?(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}(&.*|\?.*)?$)"
     );
-    return std::regex_match(url, ytRegex);
+    return regex_match(url, ytRegex);
 }
-//Checks For link validity
-bool isYouTubeVideoAvailable(const std::string& videoUrl) {
+
+// Checks for link validity
+bool isYouTubeVideoAvailable(const string& videoUrl) {
     if (!isValidYouTubeFormat(videoUrl)) {
         return false;
     }
@@ -26,11 +33,11 @@ bool isYouTubeVideoAvailable(const std::string& videoUrl) {
         return false;
     }
 
-    std::string oembedUrl = "https://youtube.com" + std::string(encodedUrl) + "&format=json";
+    string oembedUrl = "https://www.youtube.com/oembed?url=" + string(encodedUrl) + "&format=json";
     curl_free(encodedUrl);
 
     curl_easy_setopt(curl, CURLOPT_URL, oembedUrl.c_str());
-    curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);         
+    curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
 
@@ -46,14 +53,75 @@ bool isYouTubeVideoAvailable(const std::string& videoUrl) {
     return (res == CURLE_OK) && (responseCode == 200);
 }
 
-int main(){
-    string Url = "";
+// Strips VTT timestamps/tags/duplicates and writes clean text to outFile
+bool cleanVttToFile(const string& vttPath, const string& outFile) {
+    ifstream in(vttPath);
+    if (!in.is_open()) return false;
 
-    cin >> Url;
+    ofstream out(outFile);
+    if (!out.is_open()) return false;
 
-    if isYouTubeVideoAvailable(Url){
-        //call transcripbot
+    unordered_set<string> seen;
+    regex tagRegex("<[^>]*>");
+    string line;
+
+    while (getline(in, line)) {
+        if (line.empty() || isdigit(static_cast<unsigned char>(line[0])) ||
+            line.rfind("WEBVTT", 0) == 0 || line.rfind("Kind:", 0) == 0 ||
+            line.rfind("Language:", 0) == 0) {
+            continue;
+        }
+
+        line = regex_replace(line, tagRegex, "");
+        if (!line.empty() && seen.insert(line).second) {
+            out << line << '\n';
+        }
+    }
+    return true;
+}
+
+// Fetches subtitles via yt-dlp and stores in outputPath
+bool transcribeVideo(const string& videoUrl, const string& outputPath = "transcript.txt") {
+    string tempPrefix = "sub_temp";
+
+    string cmd = "yt-dlp --quiet --skip-download --write-subs --write-auto-subs "
+                 "--sub-langs \"en.*\" -o \"" + tempPrefix + ".%(ext)s\" \"" + videoUrl + "\"";
+    system(cmd.c_str());
+
+    string vttFile;
+    for (const auto& entry : fs::directory_iterator(".")) {
+        string name = entry.path().filename().string();
+        if (name.rfind(tempPrefix, 0) == 0 && entry.path().extension() == ".vtt") {
+            vttFile = name;
+            break;
+        }
     }
 
+    if (!vttFile.empty() && cleanVttToFile(vttFile, outputPath)) {
+        fs::remove(vttFile);
+        return true;
+    }
 
+    if (!vttFile.empty()) {
+        fs::remove(vttFile);
+    }
+
+    return false;
+}
+
+int main() {
+    string Url = "";
+    cin >> Url;
+
+    if (isYouTubeVideoAvailable(Url)) {
+        if (transcribeVideo(Url, "transcript.txt")) {
+            cout << "Transcript saved to transcript.txt\n";
+        } else {
+            cerr << "Failed to transcribe video (no subtitles available).\n";
+        }
+    } else {
+        cerr << "Invalid or unavailable YouTube URL.\n";
+    }
+
+    return 0;
 }
